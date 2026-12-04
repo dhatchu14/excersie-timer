@@ -308,6 +308,10 @@
   #resumeBtn { background: var(--green); color: #08200f; }
   #resumeDismiss { background: var(--panel); color: var(--muted); }
 
+  .count-speed { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .count-speed select { font: inherit; color: inherit; background: var(--bg); padding: 6px 8px; border-radius: 8px; }
+  .count-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 12px; }
+  .count-options .ctrl { min-width: 0; padding-inline: 8px; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -342,6 +346,25 @@
 
   <!-- Main timer view -->
   <div id="timerView">
+    <label class="count-speed">
+      <span>Count speed</span>
+      <select id="countSpeed">
+        <option value="">Choose seconds</option>
+        <option value="2">2 sec</option>
+        <option value="3">3 sec</option>
+        <option value="4">4 sec</option>
+        <option value="5">5 sec</option>
+      </select>
+    </label>
+    <label class="count-speed">
+      <span>Phase 8 step duration</span>
+      <select id="phase8StepDuration">
+        <option value="2">2 sec</option>
+        <option value="3" selected>3 sec</option>
+        <option value="4">4 sec</option>
+        <option value="5">5 sec</option>
+      </select>
+    </label>
     <div class="card">
       <div class="step-word" id="stepWord">Ready</div>
 
@@ -370,11 +393,23 @@
       <button class="ctrl primary" id="startBtn">Start</button>
       <button class="ctrl" id="backBtn">Back</button>
       <button class="ctrl" id="resetBtn">Reset</button>
-      <button class="ctrl wide" id="count100Btn">100 Count</button>
+    </div>
+    <div class="controls count-options" role="group" aria-label="Spoken count options">
+      <button class="ctrl" data-count-target="100">100</button>
+      <button class="ctrl" data-count-target="200">200</button>
+      <button class="ctrl" data-count-target="300">300</button>
+      <button class="ctrl" data-count-target="400">400</button>
+      <button class="ctrl" data-count-target="500">500</button>
+      <button class="ctrl" data-count-target="600">600</button>
+      <button class="ctrl" data-count-target="700">700</button>
+      <button class="ctrl" data-count-target="800">800</button>
+      <button class="ctrl" data-count-target="900">900</button>
+      <button class="ctrl" data-count-target="1000">1000</button>
+      <button class="ctrl" data-count-target="20" data-count-sets="3">3 × 20</button>
     </div>
   </div>
 
-  <!-- 100-count view -->
+  <!-- Spoken counter view -->
   <div id="count100View" class="hidden">
     <div class="card count-view">
       <div class="step-word" id="c100Title">100 Count</div>
@@ -441,6 +476,15 @@
     { name: "Phase 8",  type: "reps", steps: 8 }
   ];
 
+  var phase8StepDuration = document.getElementById("phase8StepDuration");
+  var PHASE_8_DURATION_KEY = "exerciseTimerPhase8StepDuration";
+  try {
+    var savedPhase8Duration = localStorage.getItem(PHASE_8_DURATION_KEY);
+    if (["2", "3", "4", "5"].indexOf(savedPhase8Duration) !== -1) {
+      phase8StepDuration.value = savedPhase8Duration;
+    }
+  } catch (e) {}
+
   var PHASES = PHASE_CONFIG.length;
   var STEP_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
 
@@ -471,6 +515,7 @@
   // Total seconds of the currently-active unit (step / segment / whole timed phase).
   function unitTotal() {
     var p = P();
+    if (phase === 7) return Number(phase8StepDuration.value);
     if (p.type === "reps")   return isLastStep(phase, step) ? LAST_STEP_HOLD : HOLD;
     if (p.type === "timed")  return p.duration;
     if (p.type === "counts") return segDuration(phase, segIdx);
@@ -1223,61 +1268,93 @@
   }
 
   // ---------- 100 count ----------
-  // A standalone counter: 1 -> COUNT_TARGET, one count per second, spoken aloud.
-  var COUNT_TARGET = 100;
-  var COUNT_INTERVAL_MS = 2000;   // 1 sec + 1 sec = 1 count
+  var countIntervalMs;
+  var countSpeed = document.getElementById("countSpeed");
+  var COUNT_BREAK_SECONDS = 30;
   var c100View = document.getElementById("count100View");
   var c100Num = document.getElementById("c100Num");
   var c100Sub = document.getElementById("c100Sub");
   var c100Fill = document.getElementById("c100Fill");
-  var c100Btn = document.getElementById("count100Btn");
+  var c100Title = document.getElementById("c100Title");
   var c100StartBtn = document.getElementById("c100StartBtn");
   var c100ResetBtn = document.getElementById("c100ResetBtn");
   var c100BackBtn = document.getElementById("c100BackBtn");
 
+  var countTarget = 100;
+  var countSets = 1;
+  var countSet = 1;
+  var breakLeft = 0;
   var c100 = 0;
   var c100Running = false;
   var c100Timer = null;
 
+  function countComplete() {
+    return countSet === countSets && c100 === countTarget;
+  }
+
   function c100Render() {
-    c100Num.textContent = c100;
-    var frac = c100 / COUNT_TARGET;
+    var complete = countComplete();
+    var onBreak = breakLeft > 0;
+    var frac = onBreak ? breakLeft / COUNT_BREAK_SECONDS : c100 / countTarget;
+    var setLabel = countSets > 1 ? " · Set " + countSet + " of " + countSets : "";
+    c100Title.textContent = countSets > 1 ? countSets + " × " + countTarget : countTarget + " Count";
+    c100Num.textContent = onBreak ? breakLeft : c100;
+    c100Sub.textContent = complete ? "Complete" :
+      (onBreak ? "Seconds until next set" : "of " + countTarget) + setLabel;
     c100Fill.style.width = (frac * 100) + "%";
-    var color = (c100 >= COUNT_TARGET) ? getCSS("--green")
-              : (frac > 0.7 ? getCSS("--orange") : getCSS("--blue"));
+    var color = getCSS(complete ? "--green" : onBreak || frac > 0.7 ? "--orange" : "--blue");
     c100Num.style.color = color;
     c100Fill.style.background = color;
-    c100Sub.textContent = (c100 >= COUNT_TARGET) ? "complete" : "of " + COUNT_TARGET;
-    c100StartBtn.textContent = c100Running ? "Pause" : (c100 > 0 ? "Resume" : "Start");
+    c100StartBtn.textContent = c100Running ? "Pause" : complete ? "Restart" : c100 > 0 ? "Resume" : "Start";
     c100StartBtn.classList.toggle("running", c100Running);
   }
 
   function c100Tick() {
     if (!c100Running) return;
+    if (breakLeft > 0) {
+      breakLeft--;
+      if (breakLeft > 0) {
+        c100Render();
+        c100Timer = setTimeout(c100Tick, 1000);
+        return;
+      }
+      countSet++;
+      c100 = 0;
+    }
+
     c100++;
-    c100Render();
     speak("" + c100);
-    if (c100 >= COUNT_TARGET) {
+    if (countComplete()) {
       c100Stop();
       melodyAllDone();
+      return;
     }
+
+    if (c100 === countTarget) breakLeft = COUNT_BREAK_SECONDS;
+    c100Render();
+    c100Timer = setTimeout(c100Tick, breakLeft > 0 ? 1000 : countIntervalMs);
   }
 
   function c100Start() {
-    if (c100 >= COUNT_TARGET) c100 = 0;
+    if (countComplete()) {
+      countSet = 1;
+      c100 = 0;
+    }
     ensureAudio();
     c100Running = true;
     requestWakeLock();
     if (musicOn) music.start();
-    if (c100Timer) clearInterval(c100Timer);
-    c100Timer = setInterval(c100Tick, COUNT_INTERVAL_MS);
-    c100Tick();               // first count fires immediately
-    c100Render();
+    if (c100 === 0) {
+      c100Tick();
+    } else {
+      c100Timer = setTimeout(c100Tick, breakLeft > 0 ? 1000 : countIntervalMs);
+      c100Render();
+    }
   }
 
   function c100Stop() {
     c100Running = false;
-    if (c100Timer) { clearInterval(c100Timer); c100Timer = null; }
+    if (c100Timer) { clearTimeout(c100Timer); c100Timer = null; }
     music.stop();
     releaseWakeLock();
     c100Render();
@@ -1289,17 +1366,23 @@
     c100Stop();
     stopSpeech();
     c100 = 0;
+    countSet = 1;
+    breakLeft = 0;
     c100Render();
   }
 
-  function openCount100() {
+  function openCount100(target, sets, seconds) {
+    countIntervalMs = seconds * 1000;
     pause();                                  // park the main routine
     completeView.classList.add("hidden");
     timerView.classList.add("hidden");
     resumeBar.classList.add("hidden");
     phaseBar.classList.add("hidden");
     c100View.classList.remove("hidden");
-    c100Render();
+    countTarget = target;
+    countSets = sets;
+    c100Reset();
+    c100Start();
   }
 
   function closeCount100() {
@@ -1314,10 +1397,36 @@
   function inCount100() { return !c100View.classList.contains("hidden"); }
 
   // ---------- Events ----------
-  c100Btn.addEventListener("click", openCount100);
+  document.querySelectorAll("[data-count-target]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var seconds = countSpeed.value;
+      var message = "Enter the number of seconds between counts.";
+      while (!seconds) {
+        var entry = window.prompt(message, "3");
+        if (entry === null) return;
+        var interval = Number(entry.trim());
+        if (Number.isFinite(interval) && interval > 0 && interval * 1000 <= 2147483647) {
+          seconds = interval;
+        } else {
+          message = "Enter a positive number of seconds (up to 2147483).";
+        }
+      }
+      openCount100(Number(button.dataset.countTarget), Number(button.dataset.countSets || 1), Number(seconds));
+    });
+  });
   c100StartBtn.addEventListener("click", c100Toggle);
   c100ResetBtn.addEventListener("click", c100Reset);
   c100BackBtn.addEventListener("click", closeCount100);
+
+  phase8StepDuration.addEventListener("change", function () {
+    try { localStorage.setItem(PHASE_8_DURATION_KEY, phase8StepDuration.value); } catch (e) {}
+    if (phase === 7 && !resting && !finished) {
+      secondsLeft = unitTotal();
+      renderRing();
+      saveState();
+      if (tickTimer !== null) startTicking();
+    }
+  });
 
   startBtn.addEventListener("click", toggleStart);
   backBtn.addEventListener("click", back);
@@ -1347,6 +1456,7 @@
   document.addEventListener("click", primeSpeech, true);
 
   document.addEventListener("keydown", function (e) {
+    if (e.target === countSpeed || e.target === phase8StepDuration) return;
     if (e.code === "Space") { e.preventDefault(); if (inCount100()) c100Toggle(); else toggleStart(); }
     else if (e.code === "ArrowLeft") { if (!inCount100()) back(); }
   });
